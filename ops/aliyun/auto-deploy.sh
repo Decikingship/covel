@@ -195,6 +195,8 @@ version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["versi
 image="covel-production:$target"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   dockerfile="$checkout/docker/Dockerfile"
+  build_network=${COVEL_BUILD_NETWORK:-default}
+  [[ $build_network == default || $build_network == host ]] || fail 'Unknown Docker build network.'
   if [[ ${COVEL_APK_MIRROR:-} == aliyun ]]; then
     grep -Fqx 'RUN apk add --no-cache libc6-compat libstdc++' "$dockerfile" || fail 'Review the updated Dockerfile before applying the Alpine mirror.'
     awk '$0 == "RUN apk add --no-cache libc6-compat libstdc++" {
@@ -202,7 +204,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
       { print }' "$dockerfile" >"$build_dir/Dockerfile.aliyun"
     dockerfile="$build_dir/Dockerfile.aliyun"
   fi
-  docker build --file "$dockerfile" --tag "$image" \
+  docker build --network "$build_network" --file "$dockerfile" --tag "$image" \
     --label "org.opencontainers.image.source=$repo_url" \
     --label "org.opencontainers.image.revision=$target" \
     --label "org.opencontainers.image.version=$version" "$checkout"
