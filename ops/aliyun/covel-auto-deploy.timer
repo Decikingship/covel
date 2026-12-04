@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for verified Covel production commits every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
