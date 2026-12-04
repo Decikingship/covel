@@ -1,0 +1,14 @@
+[Unit]
+Description=Deploy verified Covel production commits
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/covel/deploy/auto-deploy.sh
+Environment=COVEL_APK_MIRROR=aliyun
+TimeoutStartSec=45min
+UMask=0077
+Nice=10
+
