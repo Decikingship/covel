@@ -1,0 +1,88 @@
+name: Covel production smoke
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: covel-production-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Build and smoke-test production commit
+    if: github.repository == 'Decikingship/covel' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COVEL_SMOKE_CONTAINER: covel-production-smoke
+      COVEL_SMOKE_VOLUME: covel-production-smoke-data
+      COVEL_SMOKE_IMAGE: covel-production-smoke:${{ github.sha }}
+    steps:
+      - name: Check out the production commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build the image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(jq -er '.version' apps/server/package.json)
+          docker build --file docker/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            --tag "$COVEL_SMOKE_IMAGE" .
+
+      - name: Verify SQLite health and the web page
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              docker logs --tail 80 "$COVEL_SMOKE_CONTAINER" >&2 || true
+            fi
+            docker rm --force "$COVEL_SMOKE_CONTAINER" >/dev/null 2>&1 || true
+            docker volume rm "$COVEL_SMOKE_VOLUME" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          version=$(jq -er '.version' apps/server/package.json)
+          COVEL_MEDIA_TOKEN_SECRET=$(openssl rand -hex 32)
+          export COVEL_MEDIA_TOKEN_SECRET
+          docker volume create "$COVEL_SMOKE_VOLUME" >/dev/null
+          docker run --detach --pull never --name "$COVEL_SMOKE_CONTAINER" \
+            --publish 127.0.0.1::3001 \
+            --mount "type=volume,source=$COVEL_SMOKE_VOLUME,target=/home/node/.covel" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/llm.toml.example,target=/app/llm.toml,readonly" \
+            --env NODE_ENV=production --env DEPLOYMENT_TIER=self \
+            --env COVEL_BIND_HOST=0.0.0.0 --env SERVER_PORT=3001 \
+            --env SERVE_STATIC=true --env STATIC_DIR=./web-dist \
+            --env STORE_BACKEND=sqlite --env SQLITE_PATH=/home/node/.covel/data/covel.db \
+            --env MEDIA_ROOT=/home/node/.covel/data/media --env COVEL_HOME=/home/node/.covel \
+            --env COVEL_USER_WORLDS_DIR=/home/node/.covel/worlds \
+            --env COVEL_USER_PLUGINS_DIR=/home/node/.covel/plugins \
+            --env COVEL_WORLDS_DIR=/app/worlds --env COVEL_PLUGINS_DIR=/app/plugins \
+            --env COVEL_LLM_TOML=/app/llm.toml --env COVEL_MEDIA_TOKEN_SECRET \
+            --env "COVEL_SOURCE_REPOSITORY=$repository" --env "COVEL_SOURCE_COMMIT=$GITHUB_SHA" \
+            "$COVEL_SMOKE_IMAGE" >/dev/null
+          address=$(docker port "$COVEL_SMOKE_CONTAINER" 3001/tcp)
+          curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+            --retry 30 --retry-delay 2 --retry-all-errors "http://$address/api/health" | \
+            jq -e --arg version "$version" --arg sha "$GITHUB_SHA" --arg repo "$repository" '
+              .status == "ok" and .version == $version and
+              .deployment.form == "personal" and .deployment.source.commit == $sha and
+              .deployment.source.repository == $repo and
+              .storage.data.backend == "sqlite" and .storage.data.durable == true
+            ' >/dev/null
+          curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+            --output /dev/null "http://$address/"

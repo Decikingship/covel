@@ -372,3 +372,31 @@ Project skills live in `.claude/skills/`: `create-plugin`, `create-world`,
 `covel-static-turn-audit`, `covel-readonly-audit`. Use either audit **only on
 explicit request**. Skill references link to contracts rather than copying them;
 see [skills](docs/internals/skills.md).
+
+## Decikingship Fork and Private Deployment
+
+- Keep `Decikingship/covel` as `origin` and `ackness/covel` as `upstream`.
+  Use topic branches and `develop` for integration. Follow the upstream instructions above for
+  contribution and test requirements. Keep toolchain pins in project manifests.
+- Advance `production` only when an authorized release promotes a reviewed
+  commit from `develop`. `develop` and `main` pushes do not deploy. Apply branch
+  protections for `develop` and `production` where the repository settings allow.
+  Review changes to the production workflow and deployment scripts before
+  promoting them. Preserve the upstream `v*` desktop release behavior.
+- The `Covel production smoke` workflow in `.github/workflows/covel-deploy.yml`
+  builds the exact `production` commit and checks a temporary SQLite container.
+  Use locally isolated, disposable data and verify the UI and health endpoint
+  without live provider keys. When enabled, the server pulls outbound only and
+  checks that the current `production` SHA passed this workflow before deploying
+  it. Keep production SSH access and secrets outside GitHub Actions.
+- Keep source under `/opt/covel/source` and production Compose and settings
+  under `/opt/covel/deploy`. Tag the local production image `covel-production:<full-sha>`
+  and set `COVEL_SOURCE_COMMIT` to that same commit. Keep `.env`, `.env.llm`,
+  `llm.toml`, API keys, SSH keys and live data outside version control. Bind the
+  app to `127.0.0.1:3001` on the server and access it through an SSH tunnel.
+- Before changing releases, confirm SQLite compatibility and capture a verified
+  backup of the full data volume. Keep the prior image, configuration and data
+  volume available and use a fresh data volume for incompatible versions.
+  Verify that the app is healthy, the UI loads, and `/api/health` reports
+  `personal`, durable `sqlite` storage and the expected source commit. To roll
+  back, restore the previous image, configuration and compatible data together.
