@@ -8,6 +8,7 @@ After=network-online.target docker.service
 Type=oneshot
 ExecStart=/usr/bin/bash /opt/covel/deploy/auto-deploy.sh
 Environment=COVEL_APK_MIRROR=aliyun
+Environment=COVEL_BUILD_NETWORK=host
 TimeoutStartSec=45min
 UMask=0077
 Nice=10
